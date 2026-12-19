@@ -1,5 +1,6 @@
 # TaintGate (v0.2)
 
+
 Deterministic provenance-tracking ("taint") firewall sitting between untrusted LLM inputs (webpages, PDFs, emails) and sensitive tool sinks (`shell`, `sql`, `webhook`).
 
 Built to defend against **indirect prompt injection** without relying on fragile keyword regexes alone. Pure Python standard library at runtime (`pytest` for tests).
