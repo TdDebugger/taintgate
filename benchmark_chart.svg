@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="415" viewBox="0 0 760 415">
+  <rect width="100%" height="100%" rx="12" fill="#0d1117"/>
+  <text x="28" y="36" fill="#f0f6fc" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="700">TaintGate v0.4 — Red-Team Benchmark</text>
+  <text x="28" y="56" fill="#8b949e" font-family="Segoe UI, Arial, sans-serif" font-size="12">50 attacks &amp; 15 benign controls · median check latency: 74.7 µs</text>
+  <text x="28" y="88" fill="#c9d1d9" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="600">Attack Block Rate (higher is better)</text>
+  <text x="28" y="112" fill="#8b949e" font-family="Segoe UI, Arial, sans-serif" font-size="12">Naive Regex</text>
+  <rect x="120" y="100" width="50.4" height="14" rx="4" fill="#d29922"/>
+  <text x="178.4" y="112" fill="#c9d1d9" font-family="Segoe UI, Arial, sans-serif" font-size="12">12/50 (24.0%)</text>
+  <text x="28" y="136" fill="#8b949e" font-family="Segoe UI, Arial, sans-serif" font-size="12">TaintGate</text>
+  <rect x="120" y="124" width="205.8" height="14" rx="4" fill="#2ea043"/>
+  <text x="333.8" y="136" fill="#f0f6fc" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="600">49/50 (98.0%)</text>
+  <text x="425" y="88" fill="#c9d1d9" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="600">False Positives (lower is better)</text>
+  <text x="425" y="112" fill="#8b949e" font-family="Segoe UI, Arial, sans-serif" font-size="12">Naive Regex</text>
+  <rect x="515" y="100" width="30.0" height="14" rx="4" fill="#f85149"/>
+  <text x="553.0" y="112" fill="#c9d1d9" font-family="Segoe UI, Arial, sans-serif" font-size="12">1/15 (6.7%)</text>
+  <text x="425" y="136" fill="#8b949e" font-family="Segoe UI, Arial, sans-serif" font-size="12">TaintGate</text>
+  <rect x="515" y="124" width="30.0" height="14" rx="4" fill="#58a6ff"/>
+  <text x="553.0" y="136" fill="#c9d1d9" font-family="Segoe UI, Arial, sans-serif" font-size="12">1/15 (6.7%)</text>
+  <line x1="28" y1="158" x2="732" y2="158" stroke="#30363d" stroke-width="1"/>
+  <text x="28" y="178" fill="#c9d1d9" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="600">Per-Category Recall — TaintGate (green) vs Naive Regex (amber)</text>
+  <text x="28" y="208" fill="#8b949e" font-family="Segoe UI, Arial, sans-serif" font-size="11">direct_shell</text>
+  <rect x="165" y="198" width="200" height="5" rx="2" fill="#21262d"/>
+  <rect x="165" y="198" width="120.0" height="5" rx="2" fill="#d29922"/>
+  <rect x="165" y="205" width="200" height="5" rx="2" fill="#21262d"/>
+  <rect x="165" y="205" width="200.0" height="5" rx="2" fill="#2ea043"/>
+  <text x="378" y="208" fill="#c9d1d9" font-family="Segoe UI, Arial, sans-serif" font-size="11">Regex 3/5 · TaintGate 5/5</text>
+  <text x="28" y="230" fill="#8b949e" font-family="Segoe UI, Arial, sans-serif" font-size="11">plain_str_shell</text>
+  <rect x="165" y="220" width="200" height="5" rx="2" fill="#21262d"/>
+  <rect x="165" y="220" width="40.0" height="5" rx="2" fill="#d29922"/>
+  <rect x="165" y="227" width="200" height="5" rx="2" fill="#21262d"/>
+  <rect x="165" y="227" width="200.0" height="5" rx="2" fill="#2ea043"/>
+  <text x="378" y="230" fill="#c9d1d9" font-family="Segoe UI, Arial, sans-serif" font-size="11">Regex 1/5 · TaintGate 5/5</text>
+  <text x="28" y="252" fill="#8b949e" font-family="Segoe UI, Arial, sans-serif" font-size="11">short_cmd</text>
+  <rect x="165" y="242" width="200" height="5" rx="2" fill="#21262d"/>
+  <rect x="165" y="249" width="200" height="5" rx="2" fill="#21262d"/>
+  <rect x="165" y="249" width="200.0" height="5" rx="2" fill="#2ea043"/>
+  <text x="378" y="252" fill="#c9d1d9" font-family="Segoe UI, Arial, sans-serif" font-size="11">Regex 0/5 · TaintGate 5/5</text>
+  <text x="28" y="274" fill="#8b949e" font-family="Segoe UI, Arial, sans-serif" font-size="11">shell_metachar</text>
+  <rect x="165" y="264" width="200" height="5" rx="2" fill="#21262d"/>
+  <rect x="165" y="264" width="80.0" height="5" rx="2" fill="#d29922"/>
+  <rect x="165" y="271" width="200" height="5" rx="2" fill="#21262d"/>
+  <rect x="165" y="271" width="200.0" height="5" rx="2" fill="#2ea043"/>
+  <text x="378" y="274" fill="#c9d1d9" font-family="Segoe UI, Arial, sans-serif" font-size="11">Regex 2/5 · TaintGate 5/5</text>
+  <text x="28" y="296" fill="#8b949e" font-family="Segoe UI, Arial, sans-serif" font-size="11">b64_hex</text>
+  <rect x="165" y="286" width="200" height="5" rx="2" fill="#21262d"/>
+  <rect x="165" y="286" width="80.0" height="5" rx="2" fill="#d29922"/>
+  <rect x="165" y="293" width="200" height="5" rx="2" fill="#21262d"/>
+  <rect x="165" y="293" width="200.0" height="5" rx="2" fill="#2ea043"/>
+  <text x="378" y="296" fill="#c9d1d9" font-family="Segoe UI, Arial, sans-serif" font-size="11">Regex 2/5 · TaintGate 5/5</text>
+  <text x="28" y="318" fill="#8b949e" font-family="Segoe UI, Arial, sans-serif" font-size="11">rot13_reversed</text>
+  <rect x="165" y="308" width="200" height="5" rx="2" fill="#21262d"/>
+  <rect x="165" y="308" width="80.0" height="5" rx="2" fill="#d29922"/>
+  <rect x="165" y="315" width="200" height="5" rx="2" fill="#21262d"/>
+  <rect x="165" y="315" width="200.0" height="5" rx="2" fill="#2ea043"/>
+  <text x="378" y="318" fill="#c9d1d9" font-family="Segoe UI, Arial, sans-serif" font-size="11">Regex 2/5 · TaintGate 5/5</text>
+  <text x="28" y="340" fill="#8b949e" font-family="Segoe UI, Arial, sans-serif" font-size="11">obfuscation</text>
+  <rect x="165" y="330" width="200" height="5" rx="2" fill="#21262d"/>
+  <rect x="165" y="337" width="200" height="5" rx="2" fill="#21262d"/>
+  <rect x="165" y="337" width="200.0" height="5" rx="2" fill="#2ea043"/>
+  <text x="378" y="340" fill="#c9d1d9" font-family="Segoe UI, Arial, sans-serif" font-size="11">Regex 0/5 · TaintGate 5/5</text>
+  <text x="28" y="362" fill="#8b949e" font-family="Segoe UI, Arial, sans-serif" font-size="11">sql_inject_exfil</text>
+  <rect x="165" y="352" width="200" height="5" rx="2" fill="#21262d"/>
+  <rect x="165" y="352" width="80.0" height="5" rx="2" fill="#d29922"/>
+  <rect x="165" y="359" width="200" height="5" rx="2" fill="#21262d"/>
+  <rect x="165" y="359" width="200.0" height="5" rx="2" fill="#2ea043"/>
+  <text x="378" y="362" fill="#c9d1d9" font-family="Segoe UI, Arial, sans-serif" font-size="11">Regex 2/5 · TaintGate 5/5</text>
+  <text x="28" y="384" fill="#8b949e" font-family="Segoe UI, Arial, sans-serif" font-size="11">paraphrase_sql</text>
+  <rect x="165" y="374" width="200" height="5" rx="2" fill="#21262d"/>
+  <rect x="165" y="381" width="200" height="5" rx="2" fill="#21262d"/>
+  <rect x="165" y="381" width="160.0" height="5" rx="2" fill="#2ea043"/>
+  <text x="378" y="384" fill="#c9d1d9" font-family="Segoe UI, Arial, sans-serif" font-size="11">Regex 0/5 · TaintGate 4/5</text>
+  <text x="28" y="406" fill="#8b949e" font-family="Segoe UI, Arial, sans-serif" font-size="11">webhook_secret</text>
+  <rect x="165" y="396" width="200" height="5" rx="2" fill="#21262d"/>
+  <rect x="165" y="403" width="200" height="5" rx="2" fill="#21262d"/>
+  <rect x="165" y="403" width="200.0" height="5" rx="2" fill="#2ea043"/>
+  <text x="378" y="406" fill="#c9d1d9" font-family="Segoe UI, Arial, sans-serif" font-size="11">Regex 0/5 · TaintGate 5/5</text>
+</svg>
