@@ -1,0 +1,20 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - run: python -m py_compile decoders.py taint.py policy.py interceptor.py redteam_50.py demo_agent.py report_svg.py test_taintgate.py test_v04.py
+      - run: pytest -v
+      - run: python redteam_50.py
