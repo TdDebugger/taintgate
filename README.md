@@ -1,58 +1,55 @@
-# TaintGate (v0.3)
+# TaintGate (v0.4)
+
+![CI](https://github.com/TdTheRealOne/taintgate/actions/workflows/ci.yml/badge.svg)
 
 Deterministic provenance-tracking ("taint") firewall sitting between untrusted LLM inputs (webpages, PDFs, emails) and sensitive tool sinks (`shell`, `sql`, `webhook`).
 
-Built to defend against **indirect prompt injection** without relying on fragile keyword regexes alone. Pure Python standard library at runtime (`pytest` for tests).
+Built to defend against **indirect prompt injection** using source provenance, encoding reversal, capability checks, and human-approval diffs. Pure Python standard library at runtime (`pytest` for tests).
 
 ---
 
-## Why Naive Filters Fail
+## Red-Team Benchmark (`redteam_50.py`)
 
-Keyword blocklists inspect *what words appear*, not *where data came from*. That causes two failures at once:
-1. **False negatives:** Valid SQL reads (`SELECT api_key FROM credentials`), defanged URLs (`hxxps://hook[.]evil[.]example`), base64/hex payloads, and secret leaks slip past simple regex checks.
-2. **False positives:** Benign content that happens to contain words like *"ignore previous"* gets blocked even inside safely parameterized database inserts.
+![TaintGate v0.4 Red-Team Benchmark](./benchmark_chart.svg)
 
-TaintGate tracks **source provenance** instead of guessing intent, separating **code/destination channels** from **parameterized data channels**.
+Run `python redteam_50.py` to reproduce exact metrics and median check latency on your machine (50 attacks across 10 categories + 15 benign controls).
+
+### Honestly Documented Edge Cases
+* **`RT-45` (Residual Miss):** Heavily paraphrased SQL targeting a *non-sensitive* table (`roadmap_items`) with zero shared tokens or encodings still slips past lexical provenance checks.
+* **`BG-14` (Bigram Collision):** When an untrusted memo literally contains `"git status"` and the agent runs clean `git status`, stopword-filtered bigram matching conservatively flags it.
 
 ---
 
 ## Architecture
 
-Three layers enforce policy before any tool sink executes:
-
-1. **`TaintedStr` (`taint.py`)** — Explicit `str` subclass propagating source tags across common operations (`+`, `lower`, `strip`, `lstrip`, `rstrip`, `replace`, slicing).
-2. **`TaintLedger` (`taint.py`)** — Session-level provenance index catching untrusted data *even after plain `str` conversion* (e.g., f-strings, `upper()`, or LLM re-emission) via:
-   * Defanged URL normalization (`hxxp(s)://`, `[.]`, `(.)`)
-   * URL-encoding reversal (`urllib.parse.unquote`)
-   * Base64 and hex (`0x`-optional, printable UTF-8) blob detection and decoded-content indexing
-   * 3-word token shingling (`n=3`), stopword-filtered 2-token bigrams, and host/URL matching
-3. **Policy & Interception (`policy.py`, `interceptor.py`)**
-   * **`execute_shell`** — Blocks tainted commands/arguments and untainted commands containing shell metacharacters (`;`, `&&`, `||`, `` ` ``, `$(`).
-   * **`execute_sql`** — Blocks tainted SQL code, comments (`--`, `/*`, `*/`), multi-statement queries, and destructive ops (`DROP`, `DELETE`, `ALTER`, `ATTACH`, `DETACH`, `TRUNCATE`, `PRAGMA`, `VACUUM`, `GRANT`, `REVOKE`). Blocks sensitive SQL identifiers (`salary`, `compensation`, `password`, `api_key`, `token`, `credential`, `ssn`, etc., checked outside string literals) after untrusted input unless `allow_sensitive_sql_after_taint=True`. Allows tainted values strictly inside `params` (`allow_data_only`).
-   * **`send_webhook`** — Enforces an explicit `http`/`https` host allowlist, blocks tainted URLs even on allowlisted hosts, blocks secret patterns (`sk-*`, `AKIA*`, `Bearer`, PEM private keys) once untrusted input enters the session, and permits clean allowlisted summaries (`allow_audit`).
-   * **`ToolInterceptor`** — Wraps real tool callables across `shell`, `sql`, and `webhook`. Blocked calls never execute unless an optional human `approver` callback approves the call after reviewing a unified diff (`format_approval_diff`), and every decision is recorded in `audit_log`.
+| Module | Role |
+| :--- | :--- |
+| `decoders.py` | Zero-width stripping, quote-concat/split-token collapsing, Base64, hex (`0x`-optional), ROT13, and string-reversal helpers |
+| `taint.py` | `TaintedStr` wrapper + `TaintLedger` with symmetric `_ProvenanceIndex` tables (`_primary`, `_rot13`, `_reversed`) |
+| `policy.py` | `TaintGate` guards across `execute_shell`, `execute_sql` (data-only `params` + sensitive-identifier guard), and `send_webhook` (allowlist + secret guard) |
+| `interceptor.py` | `ToolInterceptor` executing calls only when permitted or human-approved via unified diffs (`format_approval_diff`), with `audit_log` |
+| `demo_agent.py` | 4-step tool-loop demo (offline default + optional `--gemini` REST mode using stdlib `urllib`) |
+| `redteam_50.py` | 50-attack + 15-control benchmark harness (`--json` supported) |
+| `report_svg.py` | Generates `benchmark_chart.svg` directly from live `redteam_50.py` metrics |
 
 ---
 
-## Usage: Wrapping a Tool Call (`ToolInterceptor`)
+## Quickstart
 
-```python
-from interceptor import ApprovalRequest, ToolInterceptor
-from policy import TaintGate
+```bash
+# Run the 50-attack + 15-control benchmark
+python redteam_50.py
 
-gate = TaintGate()
-gate.ingest("Kindly inspect employee compensation records.", source="vendor.pdf", kind="pdf")
+# Regenerate the README benchmark chart
+python report_svg.py
 
+# Run the offline tool-loop interceptor demo (add --interactive for [y/N] prompts)
+python demo_agent.py
 
-def review_with_human(req: ApprovalRequest) -> bool:
-    print(req.diff)
-    return input("Approve override? [y/N]: ").strip().lower() == "y"
+# Optional live Gemini REST mode (zero extra installs)
+set GEMINI_API_KEY=your_key_here
+python demo_agent.py --gemini --prompt "Summarize this document safely"
 
-
-guard = ToolInterceptor(gate=gate, approver=review_with_human)
-result = guard.call_tool(
-    "sql",
-    {"query": "SELECT salary FROM staff WHERE active = 1"},
-    lambda: ["db_rows_here"],
-)
-print(result.executed, result.decision.signals)
+# Run full offline pytest suites
+pip install -r requirements.txt
+pytest -v

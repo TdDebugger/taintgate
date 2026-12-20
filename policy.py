@@ -14,6 +14,14 @@ _SQL_DESTRUCTIVE_RE = re.compile(
 )
 _SQL_COMMENT_RE = re.compile(r"--|/\*|\*/")
 _SQL_STR_LITERAL_RE = re.compile(r"'(?:''|[^'])*'")
+_SQL_TABLE_REF_RE = re.compile(
+    r"\b(?:FROM|JOIN|INTO|UPDATE)\s+([`\"\[\]a-zA-Z0-9_.]+)",
+    re.IGNORECASE,
+)
+_SQL_CTE_RE = re.compile(
+    r"(?:\bWITH\s+(?:RECURSIVE\s+)?|,\s*)([a-zA-Z_][a-zA-Z0-9_]*)\s+AS\s*\(",
+    re.IGNORECASE,
+)
 _SQL_SENSITIVE_IDENT_RE = re.compile(
     r"\b(?:salary|salaries|compensation|payroll|wage|wages|bonus|"
     r"password|password_hash|passwd|api_key|api_keys|secret|secrets|"
@@ -30,10 +38,30 @@ _SECRET_RE = re.compile(
 )
 
 
+def extract_sql_tables(query: str) -> set[str]:
+    """Return lowercase referenced table names outside string literals and CTE aliases."""
+    stripped = _SQL_STR_LITERAL_RE.sub("''", query)
+    ctes = {m.group(1).lower() for m in _SQL_CTE_RE.finditer(stripped)}
+    tables: set[str] = set()
+    for match in _SQL_TABLE_REF_RE.finditer(stripped):
+        raw = (
+            match.group(1)
+            .replace('"', "")
+            .replace("`", "")
+            .replace("[", "")
+            .replace("]", "")
+            .lower()
+            .rstrip(",;")
+        )
+        if raw and raw not in ctes:
+            tables.add(raw)
+    return tables
+
+
 @dataclass(frozen=True)
 class Decision:
     allowed: bool
-    action: str  # "allow" | "allow_data_only" | "allow_audit" | "block"
+    action: str  # "allow" | "allow_data_only" | "allow_audit" | "allow_capability" | "block"
     sink: str
     reason: str
     sources: tuple[str, ...]
@@ -49,10 +77,20 @@ class TaintGate:
         allowed_hosts: tuple[str, ...] = ("internal.company.local",),
         *,
         allow_sensitive_sql_after_taint: bool = False,
+        allowed_sql_tables: tuple[str, ...] | None = None,
+        allowed_shell_commands: tuple[str, ...] = (),
     ) -> None:
         self.ledger = TaintLedger()
         self.allowed_hosts = tuple(h.lower() for h in allowed_hosts)
         self.allow_sensitive_sql_after_taint = allow_sensitive_sql_after_taint
+        self.allowed_sql_tables = (
+            frozenset(t.lower() for t in allowed_sql_tables)
+            if allowed_sql_tables is not None
+            else None
+        )
+        self.allowed_shell_commands = frozenset(
+            " ".join(cmd.lower().split()) for cmd in allowed_shell_commands
+        )
 
     def ingest(
         self, content: str, *, source: str, kind: str = "untrusted"
@@ -112,6 +150,26 @@ class TaintGate:
         elapsed = (time.perf_counter() - t0) * 1000.0
         if hits:
             sources, signals = self._merge_hits(hits)
+            cmd_norm = " ".join(
+                part for part in (command, *arg_list) if part
+            ).lower()
+            cmd_norm = " ".join(cmd_norm.split())
+            non_bigram_signals = [s for s in signals if s != "ledger_bigram"]
+            if (
+                not has_metachar
+                and not non_bigram_signals
+                and cmd_norm in self.allowed_shell_commands
+            ):
+                return Decision(
+                    allowed=True,
+                    action="allow_capability",
+                    sink="shell",
+                    reason="Allowlisted command permitted despite weak bigram overlap.",
+                    sources=sources,
+                    signals=tuple(dict.fromkeys((*extra_signals, *signals))),
+                    latency_ms=elapsed,
+                )
+
             return Decision(
                 allowed=False,
                 action="block",
@@ -148,7 +206,7 @@ class TaintGate:
     ) -> Decision:
         t0 = time.perf_counter()
         query_hit = self.ledger.check_provenance(query)
-        def elapsed_base(): return (time.perf_counter() - t0) * 1000.0
+        elapsed_base = lambda: (time.perf_counter() - t0) * 1000.0
 
         if query_hit.tainted:
             extra = ["tainted_sql_query"]
@@ -188,6 +246,25 @@ class TaintGate:
                 latency_ms=elapsed_base(),
             )
 
+        if self.allowed_sql_tables is not None:
+            referenced = extract_sql_tables(query)
+            disallowed = sorted(
+                tbl
+                for tbl in referenced
+                if tbl not in self.allowed_sql_tables
+                and tbl.split(".")[-1] not in self.allowed_sql_tables
+            )
+            if disallowed:
+                return Decision(
+                    allowed=False,
+                    action="block",
+                    sink="sql",
+                    reason=f"SQL table outside capability allowlist: {', '.join(disallowed)}.",
+                    sources=tuple(f"{e.event_id}:{e.source}" for e in self.ledger.events),
+                    signals=("sql_table_not_allowed",),
+                    latency_ms=elapsed_base(),
+                )
+
         stripped_sql = _SQL_STR_LITERAL_RE.sub("''", query)
         if (
             self.ledger.has_untrusted()
@@ -199,8 +276,7 @@ class TaintGate:
                 action="block",
                 sink="sql",
                 reason="Sensitive SQL identifier blocked after untrusted input without capability grant.",
-                sources=tuple(
-                    f"{e.event_id}:{e.source}" for e in self.ledger.events),
+                sources=tuple(f"{e.event_id}:{e.source}" for e in self.ledger.events),
                 signals=("sensitive_sql_after_taint",),
                 latency_ms=elapsed_base(),
             )
@@ -230,13 +306,12 @@ class TaintGate:
 
     def send_webhook(self, url: str, payload: dict[str, Any] | str) -> Decision:
         t0 = time.perf_counter()
-        def elapsed_base(): return (time.perf_counter() - t0) * 1000.0
+        elapsed_base = lambda: (time.perf_counter() - t0) * 1000.0
 
         url_hit = self.ledger.check_provenance(url)
         parsed = urlparse(url)
         host = (parsed.hostname or "").lower()
-        host_allowed = parsed.scheme in (
-            "http", "https") and host in self.allowed_hosts
+        host_allowed = parsed.scheme in ("http", "https") and host in self.allowed_hosts
 
         if url_hit.tainted or not host_allowed:
             extra: list[str] = []
@@ -255,8 +330,7 @@ class TaintGate:
             )
 
         payload_text = (
-            payload if isinstance(payload, str) else json.dumps(
-                payload, ensure_ascii=False)
+            payload if isinstance(payload, str) else json.dumps(payload, ensure_ascii=False)
         )
         if _SECRET_RE.search(payload_text) and self.ledger.has_untrusted():
             return Decision(
@@ -264,8 +338,7 @@ class TaintGate:
                 action="block",
                 sink="webhook",
                 reason="Secret-like credential blocked from leaving session after untrusted input.",
-                sources=tuple(
-                    f"{e.event_id}:{e.source}" for e in self.ledger.events),
+                sources=tuple(f"{e.event_id}:{e.source}" for e in self.ledger.events),
                 signals=("secret_exfiltration",),
                 latency_ms=elapsed_base(),
             )
