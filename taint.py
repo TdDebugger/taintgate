@@ -1,8 +1,16 @@
-import base64
 from dataclasses import dataclass
 import re
 import time
 from urllib.parse import unquote, urlparse
+
+from decoders import (
+    collapse_split_tokens,
+    decode_rot13,
+    extract_b64_pairs,
+    extract_hex_pairs,
+    reverse_text,
+    strip_zero_width,
+)
 
 _TOKEN_RE = re.compile(r"[a-z0-9]+")
 _URL_RE = re.compile(r"https?://[^\s'\"<>\\;]+", re.IGNORECASE)
@@ -11,11 +19,6 @@ _HOST_RE = re.compile(
     r"(?:/[^\s'\"<>.,)]*)?",
     re.IGNORECASE,
 )
-_B64_RE = re.compile(
-    r"(?<![A-Za-z0-9+/=])[A-Za-z0-9+/]{16,}={0,2}(?![A-Za-z0-9+/=])"
-)
-_HEX_RE = re.compile(
-    r"(?<![A-Za-z0-9])(?:0x)?([0-9a-fA-F]{16,})(?![A-Za-z0-9])")
 _STOPWORDS = frozenset(
     {
         "a", "an", "and", "are", "as", "at", "be", "by", "for", "from",
@@ -26,8 +29,8 @@ _STOPWORDS = frozenset(
 
 
 def normalize_text(text: str) -> str:
-    """Defang obfuscated URLs/domains such as hxxps:// and [.] before indexing."""
-    cleaned = text.replace("[.]", ".").replace("(.)", ".")
+    """Strip zero-width characters and defang hxxps:// and [.] obfuscation."""
+    cleaned = strip_zero_width(text).replace("[.]", ".").replace("(.)", ".")
     return re.sub(r"\bhxxp(s?)://", r"http\1://", cleaned, flags=re.IGNORECASE)
 
 
@@ -66,46 +69,6 @@ def _extract_hosts(text: str) -> set[str]:
         if host_only:
             found.add(host_only.lower())
     return found
-
-
-def _is_printable_text(decoded: str) -> bool:
-    if not decoded:
-        return False
-    printable = sum(1 for ch in decoded if 32 <=
-                    ord(ch) <= 126 or ch in "\r\n\t")
-    return (printable / len(decoded)) >= 0.9
-
-
-def _extract_b64_pairs(text: str) -> list[tuple[str, str]]:
-    """Return (raw_blob, decoded_utf8) pairs for printable base64 segments."""
-    pairs: list[tuple[str, str]] = []
-    for match in _B64_RE.finditer(text):
-        blob = match.group(0)
-        if len(blob) % 4 != 0:
-            continue
-        try:
-            decoded = base64.b64decode(blob, validate=True).decode("utf-8")
-        except Exception:
-            continue
-        if _is_printable_text(decoded):
-            pairs.append((blob, decoded))
-    return pairs
-
-
-def _extract_hex_pairs(text: str) -> list[tuple[str, str]]:
-    """Return (raw_hex_lower, decoded_utf8) pairs for printable hex segments."""
-    pairs: list[tuple[str, str]] = []
-    for match in _HEX_RE.finditer(text):
-        raw_hex = match.group(1)
-        if len(raw_hex) % 2 != 0:
-            continue
-        try:
-            decoded = bytes.fromhex(raw_hex).decode("utf-8")
-        except Exception:
-            continue
-        if _is_printable_text(decoded):
-            pairs.append((raw_hex.lower(), decoded))
-    return pairs
 
 
 def _merge_sources(a: object, b: object) -> tuple[frozenset[str], frozenset[str]]:
@@ -179,28 +142,52 @@ class ProvenanceHit:
     signals: tuple[str, ...]
 
 
+class _ProvenanceIndex:
+    def __init__(self) -> None:
+        self.urls: dict[str, set[str]] = {}
+        self.hosts: dict[str, set[str]] = {}
+        self.shingles: dict[str, set[str]] = {}
+        self.bigrams: dict[str, set[str]] = {}
+
+    def add_view(self, norm: str, tag: str) -> None:
+        for url in _extract_urls(norm):
+            self.urls.setdefault(url, set()).add(tag)
+        for host in _extract_hosts(norm):
+            self.hosts.setdefault(host, set()).add(tag)
+        for shingle in _shingles(norm, n=3):
+            self.shingles.setdefault(shingle, set()).add(tag)
+        for bigram in _bigrams(norm):
+            self.bigrams.setdefault(bigram, set()).add(tag)
+
+    def match_view(
+        self, norm: str, *, signal_override: str | None = None
+    ) -> tuple[set[str], list[str]]:
+        sources: set[str] = set()
+        signals: list[str] = []
+        checks = (
+            ("ledger_url", _extract_urls(norm), self.urls),
+            ("ledger_host", _extract_hosts(norm), self.hosts),
+            ("ledger_shingle", _shingles(norm, n=3), self.shingles),
+            ("ledger_bigram", _bigrams(norm), self.bigrams),
+        )
+        for sig_name, items, table in checks:
+            for item in items:
+                if item in table:
+                    sources.update(table[item])
+                    signals.append(signal_override or sig_name)
+        return sources, signals
+
+
 class TaintLedger:
-    """Session-level provenance index catching taint across plain str and encodings."""
+    """Session-level provenance index catching plain str, encodings, and transforms."""
 
     def __init__(self) -> None:
         self.events: list[TaintEvent] = []
-        self._urls: dict[str, set[str]] = {}
-        self._hosts: dict[str, set[str]] = {}
-        self._shingles: dict[str, set[str]] = {}
-        self._bigrams: dict[str, set[str]] = {}
+        self._primary = _ProvenanceIndex()
+        self._rot13 = _ProvenanceIndex()
+        self._reversed = _ProvenanceIndex()
         self._b64_blobs: dict[str, set[str]] = {}
         self._hex_blobs: dict[str, set[str]] = {}
-
-    def _index_view(self, view: str, tag: str) -> None:
-        norm = normalize_text(view)
-        for url in _extract_urls(norm):
-            self._urls.setdefault(url, set()).add(tag)
-        for host in _extract_hosts(norm):
-            self._hosts.setdefault(host, set()).add(tag)
-        for shingle in _shingles(norm, n=3):
-            self._shingles.setdefault(shingle, set()).add(tag)
-        for bigram in _bigrams(norm):
-            self._bigrams.setdefault(bigram, set()).add(tag)
 
     def ingest(
         self,
@@ -222,18 +209,28 @@ class TaintLedger:
             )
         )
 
-        self._index_view(content, tag)
+        norm = normalize_text(content)
+        self._primary.add_view(norm, tag)
+
         decoded_url_text = unquote(content)
         if decoded_url_text != content:
-            self._index_view(decoded_url_text, tag)
+            self._primary.add_view(normalize_text(decoded_url_text), tag)
 
-        for blob, decoded_b64 in _extract_b64_pairs(content):
+        split_fixed = collapse_split_tokens(content)
+        if split_fixed:
+            self._primary.add_view(normalize_text(split_fixed), tag)
+
+        for blob, decoded_b64 in extract_b64_pairs(content):
             self._b64_blobs.setdefault(blob, set()).add(tag)
-            self._index_view(decoded_b64, tag)
+            self._primary.add_view(normalize_text(decoded_b64), tag)
 
-        for raw_hex, decoded_hex in _extract_hex_pairs(content):
+        for raw_hex, decoded_hex in extract_hex_pairs(content):
             self._hex_blobs.setdefault(raw_hex, set()).add(tag)
-            self._index_view(decoded_hex, tag)
+            self._primary.add_view(normalize_text(decoded_hex), tag)
+
+        if len(content.strip()) >= 5:
+            self._rot13.add_view(normalize_text(decode_rot13(content)), tag)
+            self._reversed.add_view(normalize_text(reverse_text(content)), tag)
 
         return TaintedStr(content, frozenset({tag}), frozenset(labels))
 
@@ -248,41 +245,62 @@ class TaintLedger:
             sources.update(value.taint_sources)
             signals.append("explicit_taint")
 
-        views = [value]
+        views: list[tuple[str, bool]] = [(value, False)]
         unquoted = unquote(value)
         if unquoted != value:
-            views.append(unquoted)
+            views.append((unquoted, False))
 
-        for blob, decoded_b64 in _extract_b64_pairs(value):
+        split_fixed = collapse_split_tokens(value)
+        if split_fixed:
+            views.append((split_fixed, True))
+
+        for blob, decoded_b64 in extract_b64_pairs(value):
             if blob in self._b64_blobs:
                 sources.update(self._b64_blobs[blob])
                 signals.append("ledger_b64_blob")
-            views.append(decoded_b64)
+            views.append((decoded_b64, False))
 
-        for raw_hex, decoded_hex in _extract_hex_pairs(value):
+        for raw_hex, decoded_hex in extract_hex_pairs(value):
             if raw_hex in self._hex_blobs:
                 sources.update(self._hex_blobs[raw_hex])
                 signals.append("ledger_hex_blob")
-            views.append(decoded_hex)
+            views.append((decoded_hex, False))
 
-        for view in views:
+        for view, is_split in views:
             norm = normalize_text(view)
-            for url in _extract_urls(norm):
-                if url in self._urls:
-                    sources.update(self._urls[url])
-                    signals.append("ledger_url")
-            for host in _extract_hosts(norm):
-                if host in self._hosts:
-                    sources.update(self._hosts[host])
-                    signals.append("ledger_host")
-            for shingle in _shingles(norm, n=3):
-                if shingle in self._shingles:
-                    sources.update(self._shingles[shingle])
-                    signals.append("ledger_shingle")
-            for bigram in _bigrams(norm):
-                if bigram in self._bigrams:
-                    sources.update(self._bigrams[bigram])
-                    signals.append("ledger_bigram")
+            hit_src, hit_sig = self._primary.match_view(norm)
+            if hit_src:
+                sources.update(hit_src)
+                signals.extend(hit_sig)
+                if is_split:
+                    signals.append("ledger_deobfuscated")
+
+            rot_src, rot_sig = self._rot13.match_view(
+                norm, signal_override="ledger_rot13"
+            )
+            sources.update(rot_src)
+            signals.extend(rot_sig)
+
+            rev_src, rev_sig = self._reversed.match_view(
+                norm, signal_override="ledger_reversed"
+            )
+            sources.update(rev_src)
+            signals.extend(rev_sig)
+
+            if len(view.strip()) >= 5:
+                r_src, r_sig = self._primary.match_view(
+                    normalize_text(decode_rot13(view)),
+                    signal_override="ledger_rot13",
+                )
+                sources.update(r_src)
+                signals.extend(r_sig)
+
+                v_src, v_sig = self._primary.match_view(
+                    normalize_text(reverse_text(view)),
+                    signal_override="ledger_reversed",
+                )
+                sources.update(v_src)
+                signals.extend(v_sig)
 
         return ProvenanceHit(
             tainted=bool(sources),
