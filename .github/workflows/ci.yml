@@ -15,6 +15,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -r requirements.txt
-      - run: python -m py_compile decoders.py taint.py policy.py interceptor.py redteam_50.py demo_agent.py report_svg.py test_taintgate.py test_v04.py
+      - run: python -m py_compile decoders.py taint.py policy.py interceptor.py mcp_proxy.py mcp_client_demo.py redteam_50.py demo_agent.py report_svg.py test_taintgate.py test_v04.py test_v05.py
       - run: pytest -v
       - run: python redteam_50.py
+      - run: python mcp_client_demo.py
